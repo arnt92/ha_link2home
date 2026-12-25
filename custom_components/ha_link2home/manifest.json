@@ -1,0 +1,28 @@
+{
+  "domain": "ha_link2home",
+  "name": "Link2Home",
+  "categories": [
+    "plugs_switches",
+    "energy.meters_monitoring"
+  ],
+  "codeowners": [
+    "@ReneNulschDE"
+  ],
+  "config_flow": true,
+  "connectivity": [
+    "cloud",
+    "network"
+  ],
+  "dependencies": [
+    "network"
+  ],
+  "documentation": "https://github.com/arnt92/ha_link2home",
+  "integration_type": "hub",
+  "iot_class": "local_push",
+  "issue_tracker": "https://github.com/arnt92/ha_link2home/issues",
+  "loggers": [
+    "custom_components.ha_link2home"
+  ],
+  "requirements": [],
+  "version": "0.2.3"
+}
