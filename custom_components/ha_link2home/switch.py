@@ -54,20 +54,24 @@ async def async_setup_entry(
     """Set up the Link2Home switches."""
 
     coordinator: Link2HomeDataUpdateCoordinator = hass.data[DOMAIN][config.entry_id]
-    data: list[Link2HomeDevice] = list(coordinator.data.values())
-    entities = []
+    known: set[tuple[str, str]] = set()
 
-    for result in data:
-        if result.channel1 != "XX":
-            LOGGER.debug("Result channel 1")
-            entities.append(Link2HomeSwitch(result, coordinator, SWITCH_TYPES[0]))
-        if result.channel2 != "XX":
-            LOGGER.debug("Result channel 2")
-            entities.append(Link2HomeSwitch(result, coordinator, SWITCH_TYPES[1]))
+    @callback
+    def add_new_switches() -> None:
+        """Schalter anlegen, auch wenn eine Steckdose erst später antwortet."""
+        entities = []
+        for device in coordinator.data.values():
+            for description in SWITCH_TYPES:
+                key = (device.mac_address, description.key)
+                if key not in known and getattr(device, description.key) != "XX":
+                    known.add(key)
+                    entities.append(Link2HomeSwitch(device, coordinator, description))
+        if entities:
+            LOGGER.debug("Switch count for creation - %s", len(entities))
+            async_add_entities(entities)
 
-    LOGGER.debug("async_setup_entry: Switch count for creation - %s", len(entities))
-
-    async_add_entities(entities)
+    add_new_switches()
+    config.async_on_unload(coordinator.async_add_listener(add_new_switches))
 
 
 class Link2HomeSwitch(CoordinatorEntity[Link2HomeDataUpdateCoordinator], SwitchEntity):

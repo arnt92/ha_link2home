@@ -12,9 +12,10 @@ from homeassistant.const import CONF_PASSWORD, CONF_USERNAME
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.event import async_track_time_interval
 
 from .const import DOMAIN, LINK2HOME_PLATFORMS, LOGGER, VERIFY_SSL
-from .coordinator import Link2HomeDataUpdateCoordinator
+from .coordinator import POLL_INTERVAL, Link2HomeDataUpdateCoordinator
 from .exceptions import Link2HomeCloudAuthException
 
 
@@ -61,6 +62,10 @@ async def async_setup_entry(hass: HomeAssistant, config_entry: ConfigEntry):
     hass.data.setdefault(DOMAIN, {})[config_entry.entry_id] = coordinator
 
     await hass.config_entries.async_forward_entry_setups(config_entry, LINK2HOME_PLATFORMS)
+
+    config_entry.async_on_unload(
+        async_track_time_interval(hass, coordinator.async_poll, POLL_INTERVAL)
+    )
 
     config_entry.add_update_listener(config_entry_update_listener)
 

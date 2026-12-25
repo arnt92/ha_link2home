@@ -7,4 +7,5 @@ Link2Home-Steckdosen in Home Assistant. Kopie von
 
 - `udpapi.py`: lauscht auf allen Adressen, damit auch Rundruf-Antworten ankommen, und sendet vom festen Port 35932.
 - `udpapi.py`: ignoriert die eigenen Rundrufe; kein Folgefehler mehr bei Netzwerkfehlern.
-- `coordinator.py`: wartet nach der ersten Suche eine Sekunde auf späte Antworten.
+- `coordinator.py`: fragt beim Start mehrfach und danach alle 2 Minuten nach, weil einzelne Antworten verloren gehen.
+- `switch.py`: legt Schalter auch dann an, wenn eine Steckdose erst später antwortet.

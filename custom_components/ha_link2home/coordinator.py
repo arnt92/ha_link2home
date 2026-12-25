@@ -23,6 +23,10 @@ from .webapi import Link2HomeWebApi
 
 UPDATE_INTERVAL = timedelta(minutes=60)
 BROADCAST_IP = "255.255.255.255"
+POLL_INTERVAL = timedelta(minutes=2)
+MAX_ATTEMPTS = 10
+IP_MAX_AGE = timedelta(minutes=5)
+QUERY_PAUSE = 0.3
 LOGGER = logging.getLogger(__name__)
 
 # Version threshold for config_entry setting in options flow
@@ -88,17 +92,8 @@ class Link2HomeDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 )
                 LOGGER.debug(devices)
 
-                for result in devices:
-                    await asyncio.sleep(0.5)
-
-                    for _x in range(0, 3):
-                        # 02-query, 01-channel
-                        self.udpsession.send_status_request(result, "0201", BROADCAST_IP)
-                        self.udpsession.send_status_request(result, "0202", BROADCAST_IP)
-                        await asyncio.sleep(0.2)
-
-                # Späten Antworten Zeit geben: Schalter entstehen nur beim Start
-                await asyncio.sleep(1)
+                for device in devices.values():
+                    await self._discover(devices, device)
 
                 self.udpsession.initialized = True
                 self.initialized = True
@@ -106,33 +101,61 @@ class Link2HomeDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             else:
                 devices = self.data
 
-            self.udp_data.clear()
-
-            while not self.udpsession.queue.empty():
-                queue_item: str = self.udpsession.queue.get_nowait()
-                item = queue_item.split("_")
-                self.process_udp_message(item[0], item[1], item[2])
-
-            for switch, switch_state in self.udp_data.items():
-                mac = switch.split("_")[0]
-                channel = switch.split("_")[1]
-                ip = switch.split("_")[2]
-
-                if mac in devices:
-                    if channel == "01":
-                        devices[mac].channel1 = switch_state
-                    if channel == "02":
-                        devices[mac].channel2 = switch_state
-                    devices[mac].online_local = True
-                    devices[mac].ip = ip
-                    devices[mac].last_operation_local = datetime.now(UTC)
-                else:
-                    LOGGER.debug("_async_update_data: mac not in devices")
+            self._process_queue(devices)
 
             return devices
 
         except (ClientConnectorError,) as error:
             raise UpdateFailed(error) from error
+
+    async def _discover(self, devices: dict[str, Link2HomeDevice], device: Link2HomeDevice):
+        """Beide Kanäle abfragen und verlorene Antworten nachfordern."""
+        # Nur erreichbare Steckdosen mehrfach fragen, sonst dauert der Start zu lange
+        for _ in range(MAX_ATTEMPTS if device.online else 1):
+            await self._query(device, only_missing=True)
+            self._process_queue(devices)
+            if "XX" not in (device.channel1, device.channel2):
+                return
+
+    async def _query(self, device: Link2HomeDevice, only_missing: bool = False):
+        """Status abfragen, mit Pause, weil die Steckdosen dichte Anfragen verwerfen."""
+        for payload, state in (("0201", device.channel1), ("0202", device.channel2)):
+            if only_missing and state != "XX":
+                continue
+            # Rundruf, wenn die Adresse unbekannt oder vielleicht veraltet ist
+            fresh = datetime.now(UTC) - device.last_operation_local < IP_MAX_AGE
+            self.udpsession.send_status_request(
+                device.mac_address, payload, device.ip if device.ip and fresh else BROADCAST_IP
+            )
+            await asyncio.sleep(QUERY_PAUSE)
+
+    async def async_poll(self, _now: datetime | None = None) -> None:
+        """Regelmäßig nachfragen; Antworten lösen selbst eine Aktualisierung aus."""
+        for device in list((self.data or {}).values()):
+            await self._query(device)
+
+    def _process_queue(self, devices: dict[str, Link2HomeDevice]) -> None:
+        """Empfangene Antworten auf die Steckdosen übertragen."""
+        self.udp_data.clear()
+
+        while not self.udpsession.queue.empty():
+            queue_item: str = self.udpsession.queue.get_nowait()
+            item = queue_item.split("_")
+            self.process_udp_message(item[0], item[1], item[2])
+
+        for switch, switch_state in self.udp_data.items():
+            mac, channel, ip = switch.split("_")
+
+            if mac in devices:
+                if channel == "01":
+                    devices[mac].channel1 = switch_state
+                if channel == "02":
+                    devices[mac].channel2 = switch_state
+                devices[mac].online_local = True
+                devices[mac].ip = ip
+                devices[mac].last_operation_local = datetime.now(UTC)
+            else:
+                LOGGER.debug("_process_queue: mac not in devices")
 
     def set_state(self, device: Link2HomeDevice, state: bool, channel: str = "01"):
         """Prepare udp package and send."""
